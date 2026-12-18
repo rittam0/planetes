@@ -148,3 +148,28 @@ async def test_propagation_failures_are_excluded(monkeypatch):
 
     monkeypatch.setattr(objects_router, "propagate_tle", lambda *args: None)
     assert objects_router._satellite_to_object(record()) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["5", "00005", "vanguard 1", " VANGUARD 1 "])
+async def test_search_finds_object_outside_display_limit(monkeypatch, query):
+    import routers.objects as objects_router
+
+    records = [record(2), record(1)]
+
+    async def catalogue():
+        return records, metadata(len(records))
+
+    async def no_asteroids(start_date, end_date):
+        return None
+
+    def propagate(sat, timestamp):
+        return {"norad_id": str(int(sat["tle1"][2:7])), "name": sat["name"],
+                "category": keeptrack.classify_object_type(sat)}
+
+    monkeypatch.setattr(objects_router, "fetch_catalogue", catalogue)
+    monkeypatch.setattr(objects_router, "fetch_asteroid_feed", no_asteroids)
+    monkeypatch.setattr(objects_router, "_satellite_to_object", propagate)
+    payload = await objects_router.get_objects(limit=1, search=query)
+    assert [obj["norad_id"] for obj in payload["objects"]] == ["5"]
+    assert payload["catalogue_record_count"] == 2
