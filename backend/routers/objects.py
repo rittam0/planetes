@@ -7,24 +7,17 @@ from services.keeptrack import (
     MAX_ORBITAL_OBJECTS,
     select_balanced_records,
 )
+from services.asteroid_feed import asteroid_date_range, parse_asteroid_feed
 from services.nasa import fetch_asteroid_feed
 from services.sgp4_service import propagate_tle
 from routers.metrics import record_call, record_latency, record_data_count, record_error
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from sgp4.alpha5 import from_alpha5
-import hashlib
 import math
 import time
 import asyncio
 
 router = APIRouter(prefix="/api")
-
-def _representative_position(object_id: str) -> tuple[float, float, float]:
-    digest = hashlib.sha256(str(object_id).encode("utf-8")).digest()
-    latitude = (int.from_bytes(digest[0:4], "big") / (2**32 - 1)) * 180 - 90
-    longitude = (int.from_bytes(digest[4:8], "big") / (2**32 - 1)) * 360 - 180
-    inclination = (int.from_bytes(digest[8:12], "big") / (2**32 - 1)) * 180
-    return round(latitude, 2), round(longitude, 2), round(inclination, 2)
 
 def _satellite_to_object(sat: dict, timestamp: datetime | None = None) -> dict | None:
     tle1 = sat["tle1"]
@@ -85,41 +78,6 @@ def _satellite_to_object(sat: dict, timestamp: datetime | None = None) -> dict |
     }
     return obj
 
-def _neo_to_object(item: dict) -> dict:
-    approach = item.get("close_approach_data", [{}])[0]
-    miss_km = float(approach.get("miss_distance", {}).get("kilometers", 0))
-    scaled_alt = miss_km / 1000.0 if miss_km > 0 else 50000
-    scaled_alt = max(15000, min(80000, scaled_alt))
-    
-    object_id = str(item.get("neo_reference_id") or item.get("id") or "unknown-asteroid")
-    latitude, longitude, inclination = _representative_position(object_id)
-    return {
-        "norad_id": object_id,
-        "name": item.get("name", "Unknown"),
-        "category": "asteroid",
-        "altitude_km": round(scaled_alt, 0),
-        "velocity_kms": float(approach.get("relative_velocity", {}).get("kilometers_per_second", 0)),
-        "latitude": latitude,
-        "longitude": longitude,
-        "inclination_deg": inclination,
-        "period_min": 0,
-        "operator": "N/A",
-        "country": "N/A",
-        "launch_date": "N/A",
-        "mass_kg": "Unknown",
-        "mission": "Near-Earth Object",
-        "diameter_km": item.get("estimated_diameter", {}).get("kilometers", {}).get("estimated_diameter_max", 0),
-        "hazardous": item.get("is_potentially_hazardous_asteroid", False),
-        "approach_date": approach.get("close_approach_date", ""),
-        "source": "nasa",
-        "data_status": "live",
-        "visualization_mode": "representative_compressed",
-        "position_accuracy": "not_ephemeris",
-        "position_mode": "representative",
-        "retrieved_at": datetime.utcnow().isoformat() + "Z",
-        "real_miss_distance_km": round(miss_km, 0)
-    }
-
 def _matches_catalogue_record(record: dict, query: str) -> bool:
     name = str(record.get("name") or record.get("altName") or "").casefold()
     if query in name:
@@ -144,10 +102,8 @@ async def get_objects(
     record_call("objects")
     limit = limit or configured_object_limit()
     
-    # Date range for NASA
-    today = datetime.now().strftime("%Y-%m-%d")
-    week_later = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
-    
+    today, week_later = asteroid_date_range()
+
     # 1. Fetch the cached orbital catalogue and NASA asteroids concurrently.
     sat_task = fetch_catalogue()
     nasa_task = fetch_asteroid_feed(today, week_later)
@@ -169,10 +125,9 @@ async def get_objects(
     if isinstance(nasa_result, Exception):
         print(f"[Objects] NASA failed: {nasa_result}")
         neo_data = None
-        record_error("nasa")
     else:
         neo_data = nasa_result
-        if neo_data and neo_data.get("_api_latency_ms"):
+        if isinstance(neo_data, dict) and neo_data.get("_api_latency_ms"):
             record_latency("nasa", neo_data["_api_latency_ms"])
     
     # 2. Select valid typed TLEs, then propagate all at one current-UTC instant.
@@ -200,23 +155,18 @@ async def get_objects(
             satellites.append(obj)
         if len(satellites) == limit:
             break
-    objects = list(satellites)
-    
-    # 3. Merge NASA asteroids. Synthetic debris is disabled in the live endpoint.
-    nasa_count = 0
-    if neo_data and "near_earth_objects" in neo_data:
-        for date, items in neo_data["near_earth_objects"].items():
-            for item in items:
-                objects.append(_neo_to_object(item))
-                nasa_count += 1
-    
-    # Orbital matches were selected before the limit; filter NASA objects here.
+    parsed_feed = parse_asteroid_feed(neo_data, propagated_at)
+    asteroid_objects, nasa_rejected = parsed_feed if parsed_feed is not None else ([], 0)
+    if parsed_feed is None or nasa_rejected:
+        record_error("nasa")
     if search:
-        objects = satellites + [
-            o for o in objects[len(satellites):]
-            if search in o["name"].casefold() or search == o["norad_id"].casefold()
+        asteroid_objects = [
+            obj for obj in asteroid_objects
+            if search in obj["name"].casefold() or search == obj["norad_id"].casefold()
         ]
-    
+    objects = satellites + asteroid_objects
+    nasa_count = len(asteroid_objects)
+
     sgp4_count = len(satellites)
     record_data_count("live_satellites", len(satellites))
     record_data_count("nasa_asteroids", nasa_count)
@@ -228,7 +178,7 @@ async def get_objects(
     degraded_sources = [
         source for source, available in (
             ("keeptrack", bool(catalogue) and not (cache or {}).get("stale", False)),
-            ("nasa", bool(neo_data and "near_earth_objects" in neo_data)),
+            ("nasa", parsed_feed is not None and not nasa_rejected),
         ) if not available
     ]
     return {
@@ -240,6 +190,7 @@ async def get_objects(
         "api_latency_ms": total_latency,
         "live_satellites": len(satellites),
         "nasa_asteroids": nasa_count,
+        "nasa_rejected": nasa_rejected,
         "synthetic_objects": 0,
         "sgp4_propagated": sgp4_count,
         "catalogue": cache,
