@@ -11,6 +11,7 @@ from services.nasa import fetch_asteroid_feed
 from services.sgp4_service import propagate_tle
 from routers.metrics import record_call, record_latency, record_data_count, record_error
 from datetime import datetime, timedelta, timezone
+from sgp4.alpha5 import from_alpha5
 import hashlib
 import math
 import time
@@ -119,6 +120,21 @@ def _neo_to_object(item: dict) -> dict:
         "real_miss_distance_km": round(miss_km, 0)
     }
 
+def _matches_catalogue_record(record: dict, query: str) -> bool:
+    name = str(record.get("name") or record.get("altName") or "").casefold()
+    if query in name:
+        return True
+    if not has_valid_tle(record):
+        return False
+    raw_id = record["tle1"][2:7].strip()
+    try:
+        return query == raw_id.casefold() or (
+            query.isdecimal() and int(query) == from_alpha5(raw_id)
+        )
+    except (ValueError, IndexError):
+        return False
+
+
 @router.get("/objects")
 async def get_objects(
     limit: int | None = Query(default=None, ge=1, le=3000),
@@ -160,9 +176,14 @@ async def get_objects(
             record_latency("nasa", neo_data["_api_latency_ms"])
     
     # 2. Select valid typed TLEs, then propagate all at one current-UTC instant.
-    selected = select_balanced_records(catalogue, limit)
+    search = search.strip().casefold()
+    matching_catalogue = (
+        [record for record in catalogue if _matches_catalogue_record(record, search)]
+        if search else catalogue
+    )
+    selected = select_balanced_records(matching_catalogue, limit)
     reserve = select_balanced_records(
-        catalogue, min(MAX_ORBITAL_OBJECTS, limit + max(20, limit // 100))
+        matching_catalogue, min(MAX_ORBITAL_OBJECTS, limit + max(20, limit // 100))
     )
     selected_ids = {id(record) for record in selected}
     selected.extend(record for record in reserve if id(record) not in selected_ids)
@@ -187,9 +208,12 @@ async def get_objects(
                 objects.append(_neo_to_object(item))
                 nasa_count += 1
     
-    # 4. Apply search filter
+    # Orbital matches were selected before the limit; filter NASA objects here.
     if search:
-        objects = [o for o in objects if search.lower() in o.get("name", "").lower()]
+        objects = satellites + [
+            o for o in objects[len(satellites):]
+            if search in o["name"].casefold() or search == o["norad_id"].casefold()
+        ]
     
     sgp4_count = len(satellites)
     record_data_count("live_satellites", len(satellites))
