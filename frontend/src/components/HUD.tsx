@@ -1,9 +1,8 @@
 import { usePlanetesStore } from '../store'
 import { Satellite, Trash2, AlertTriangle, Rocket } from 'lucide-react'
 
-export function HUD() {
+export function HUD({ status }: { status: 'loading' | 'live' | 'degraded' }) {
   const {
-    totalConjunctions,
     activeFilters,
     toggleFilter,
     objects,
@@ -32,7 +31,7 @@ export function HUD() {
           </p>
           <div className="flex items-center gap-2 mt-2">
             <div className="w-1.5 h-1.5 rounded-full bg-bone animate-pulse" />
-            <span className="font-mono text-[10px] tracking-widest text-bone">LIVE</span>
+            <span className="font-mono text-[10px] tracking-widest text-bone">{status === 'live' ? 'SOURCE DATA AVAILABLE' : status === 'loading' ? 'REFRESHING' : 'DEGRADED DATA'}</span>
           </div>
         </div>
 
@@ -45,7 +44,7 @@ export function HUD() {
             <div className="hud-label">Encounters</div>
             <div className="hud-value flex items-center justify-center gap-2">
               <AlertTriangle size={14} className="text-amber" />
-              {totalConjunctions}
+              Unavailable
             </div>
           </div>
         </div>

@@ -15,7 +15,7 @@ The project combines real satellite and debris data from KeepTrack, near-Earth a
 ## What you can do
 
 - Browse up to 2,000 propagated orbital objects at once.
-- Filter active satellites, debris, and rocket bodies.
+- Filter active satellites, debris, and rocket bodies; search the full catalogue by name or NORAD ID before applying the display limit.
 - Click an object to inspect its name, catalogue ID, altitude, velocity, source, and orbital details.
 - View NASA near-Earth asteroid approach events.
 - Request a structured investigation report for the selected object.
@@ -44,7 +44,7 @@ Planetes deliberately separates source data from visual approximation:
 - Satellite, debris, and rocket-body records come from the KeepTrack catalogue.
 - Their displayed current positions are derived from valid TLE pairs using SGP4.
 - NASA object names, sizes, hazard flags, velocities, miss distances, and approach dates come from NeoWs.
-- NASA asteroid placement in the 3D scene is representative, not a precise ephemeris.
+- NASA asteroid placement in the 3D scene is representative, not a precise ephemeris; the detail panel displays actual miss distance and approach speed rather than illustrative coordinates.
 - Investigation results are explanatory portfolio outputs, not operational collision probabilities or manoeuvre advice.
 
 ## Architecture

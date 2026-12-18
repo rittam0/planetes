@@ -8,9 +8,15 @@ export function useObjects() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const hasLoggedFailure = useRef(false)
+  const [dataStatus, setDataStatus] = useState<'loading' | 'live' | 'degraded'>('loading')
 
   useEffect(() => {
+    let active = true
+    let controller: AbortController | undefined
     const fetchObjects = async () => {
+      if (controller) return
+      controller = new AbortController()
+      const signal = controller.signal
       try {
         setLoading(true)
         const params = new URLSearchParams()
@@ -20,32 +26,41 @@ export function useObjects() {
         }
         params.set('limit', '2000')
 
-        const res = await fetch(`${API_BASE}/objects?${params}`)
+        const res = await fetch(`${API_BASE}/objects?${params}`, { signal })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
 
         const data = await res.json()
+        if (!active) return
+        setDataStatus(data.data_status === 'live' ? 'live' : 'degraded')
         setObjects(data.objects || [])
         setTotalObjects(data.total || 0)
         setError(null)
         hasLoggedFailure.current = false
       } catch (err) {
+        if (!active) return
+        setDataStatus('degraded')
         setError(err instanceof Error ? err.message : 'Failed to fetch objects')
         if (!hasLoggedFailure.current) {
           console.error('Orbital data fetch failed:', err)
           hasLoggedFailure.current = true
         }
       } finally {
-        setLoading(false)
+        controller = undefined
+        if (active) setLoading(false)
       }
     }
 
     fetchObjects()
     // Refresh every 60 seconds
     const interval = setInterval(fetchObjects, 60000)
-    return () => clearInterval(interval)
+    return () => {
+      active = false
+      controller?.abort()
+      clearInterval(interval)
+    }
   }, [searchQuery, setObjects, setTotalObjects])
 
-  return { loading, error }
+  return { loading, error, dataStatus }
 }
 
 export function useObjectDetail(noradId: string | null) {
