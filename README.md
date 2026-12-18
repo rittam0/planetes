@@ -2,6 +2,8 @@
 
 [Open the globe](https://planetes-livid.vercel.app) · [API health](https://planetes-backend.onrender.com/api/health)
 
+Makoto Yukimura’s manga *Planetes* inspired the project. The goal was a globe you could freely pan and zoom around to see what shares Earth’s orbit, without learning a simulator first. That’s why the controls are search, filters and a point you can click, not a panel full of simulation settings.
+
 What's that dot near Earth? Search for **Vanguard 1** (NORAD **00005**), click its point, and check how old the orbital elements are. Clear the search and switch on debris to see what else shares that part of the globe. You can do this without opening a raw catalogue or an orbital mechanics textbook.
 
 ## Which numbers should I trust?
