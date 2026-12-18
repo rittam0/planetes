@@ -173,3 +173,30 @@ async def test_search_finds_object_outside_display_limit(monkeypatch, query):
     payload = await objects_router.get_objects(limit=1, search=query)
     assert [obj["norad_id"] for obj in payload["objects"]] == ["5"]
     assert payload["catalogue_record_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_stale_catalogue_and_empty_search_status(monkeypatch):
+    import routers.objects as objects_router
+
+    async def catalogue():
+        return [record()], {**metadata(1), "stale": True}
+
+    async def asteroids(start_date, end_date):
+        return {"near_earth_objects": {}}
+
+    monkeypatch.setattr(objects_router, "fetch_catalogue", catalogue)
+    monkeypatch.setattr(objects_router, "fetch_asteroid_feed", asteroids)
+    result = await objects_router.get_objects(limit=10, search="")
+    assert result["data_status"] == "degraded"
+    assert result["degraded_sources"] == ["keeptrack"]
+    assert result["objects"][0]["data_status"] == "degraded"
+
+    async def fresh_catalogue():
+        return [record()], metadata(1)
+
+    monkeypatch.setattr(objects_router, "fetch_catalogue", fresh_catalogue)
+    result = await objects_router.get_objects(limit=10, search="no such object")
+    assert result["objects"] == []
+    assert result["data_status"] == "live"
+    assert result["degraded_sources"] == []

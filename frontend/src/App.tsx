@@ -2,16 +2,15 @@ import { Scene } from './components/Scene'
 import { HUD } from './components/HUD'
 import { SearchBar } from './components/SearchBar'
 import { DetailPanel } from './components/DetailPanel'
-import { useObjects, useConjunctions } from './hooks/useObjects'
+import { useObjects } from './hooks/useObjects'
 
 function App() {
-  const { error: objectsError } = useObjects()
-  useConjunctions()
+  const { error: objectsError, dataStatus, loading } = useObjects()
 
   return (
     <div className="relative w-screen h-screen bg-space overflow-hidden">
       <Scene />
-      <HUD />
+      <HUD status={loading ? 'loading' : dataStatus} />
       <SearchBar />
       <DetailPanel />
       {objectsError && (

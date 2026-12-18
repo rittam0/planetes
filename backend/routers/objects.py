@@ -195,6 +195,8 @@ async def get_objects(
         if obj is None:
             rejected_count += 1
         else:
+            if cache and cache.get("stale"):
+                obj["data_status"] = "degraded"
             satellites.append(obj)
         if len(satellites) == limit:
             break
@@ -223,17 +225,18 @@ async def get_objects(
     
     total_latency = round((time.time() - start) * 1000, 2)
     
+    degraded_sources = [
+        source for source, available in (
+            ("keeptrack", bool(catalogue) and not (cache or {}).get("stale", False)),
+            ("nasa", bool(neo_data and "near_earth_objects" in neo_data)),
+        ) if not available
+    ]
     return {
         "objects": objects,
         "total": len(objects),
         "source": "keeptrack+nasa",
-        "data_status": "live" if satellites or nasa_count else "degraded",
-        "degraded_sources": [
-            source for source, available in (
-                ("keeptrack", bool(satellites)),
-                ("nasa", bool(nasa_count)),
-            ) if not available
-        ],
+        "data_status": "degraded" if degraded_sources else "live",
+        "degraded_sources": degraded_sources,
         "api_latency_ms": total_latency,
         "live_satellites": len(satellites),
         "nasa_asteroids": nasa_count,

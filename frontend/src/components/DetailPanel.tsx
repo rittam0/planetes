@@ -47,7 +47,7 @@ export function DetailPanel() {
               </button>
             </div>
             <div className="mt-3 font-mono text-xs text-text-muted">
-              NORAD: {selectedObject.norad_id}
+              {selectedObject.category === 'asteroid' ? 'NASA ID' : 'NORAD'}: {selectedObject.norad_id}
             </div>
             <div className="mt-1 font-mono text-xs text-text-muted">
               {provenanceLabel(selectedObject)}
@@ -56,6 +56,14 @@ export function DetailPanel() {
 
           {/* Orbital Data */}
           <div className="p-4 space-y-4 flex-1 overflow-y-auto custom-scrollbar">
+            {selectedObject.category === 'asteroid' ? (
+              <div className="grid grid-cols-2 gap-3">
+                <DataCard icon={Crosshair} label="Miss distance" value={selectedObject.real_miss_distance_km?.toLocaleString() ?? 'Unknown'} unit="km" color="text-bone" />
+                <DataCard icon={Gauge} label="Approach speed" value={selectedObject.velocity_kms.toFixed(2)} unit="km/s" color="text-bone" />
+                <p className="col-span-2 text-xs text-text-muted">Approach: {selectedObject.approach_date || 'Unknown'}. Globe placement is illustrative, not an actual position.</p>
+              </div>
+            ) : (
+            <>
             <div className="grid grid-cols-2 gap-3">
               <DataCard
                 icon={Crosshair}
@@ -102,6 +110,9 @@ export function DetailPanel() {
               </div>
             </div>
 
+            </>
+            )}
+
             {/* Investigate Button */}
             <button
               onClick={() => setShowInvestigation(true)}
@@ -131,7 +142,7 @@ function provenanceLabel(obj: {
   position_mode?: string
   visualization_mode?: string
 }) {
-  if (obj.data_status === 'degraded') return 'Data unavailable or degraded'
+  if (obj.data_status === 'degraded') return 'Stale catalogue or degraded source'
   if (obj.source === 'nasa') {
     return 'NASA NeoWs event / representative compressed visualization'
   }
@@ -139,7 +150,7 @@ function provenanceLabel(obj: {
     return 'Simulated data'
   }
   if (obj.source === 'keeptrack' && obj.position_mode === 'sgp4') {
-    return 'Live orbital catalogue / SGP4-derived position'
+    return 'Orbital catalogue / SGP4-derived position'
   }
   if (obj.source === 'keeptrack') {
     return 'Live orbital catalogue metadata / representative position'
