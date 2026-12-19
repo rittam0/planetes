@@ -7,7 +7,7 @@ import pytest
 def test_application_imports_without_groq_key(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     module = importlib.import_module("main")
-    assert module.app.title == "Planetes Backend"
+    assert "get" in module.app.openapi()["paths"]["/api/objects"]
 
 
 @pytest.mark.asyncio
