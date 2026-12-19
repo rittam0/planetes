@@ -1,208 +1,75 @@
 # Planetes
 
-Explore thousands of real satellites, debris objects, rocket bodies, and near-Earth asteroid approaches around an interactive 3D Earth.
+[Open the globe](https://planetes-livid.vercel.app) · [API health](https://planetes-backend.onrender.com/api/health)
 
-**[Live](https://planetes-livid.vercel.app)** · **[Backend health](https://planetes-backend.onrender.com/api/health)** · **[API metrics](https://planetes-backend.onrender.com/api/metrics)**
+Makoto Yukimura’s manga *Planetes* inspired the project. The goal was a globe you could freely pan and zoom around to see what shares Earth’s orbit, without learning a simulator first. That’s why the controls are search, filters and a point you can click, not a panel full of simulation settings.
 
----
+What's that dot near Earth? Search for **Vanguard 1** (NORAD **00005**), click its point, and check how old the orbital elements are. Clear the search and switch on debris to see what else shares that part of the globe. You can do this without opening a raw catalogue or an orbital mechanics textbook.
 
-## What is Planetes?
+## Which numbers should I trust?
 
-Planetes is an interactive orbital-data explorer. It turns a large public catalogue of objects around Earth into something that can be searched, filtered, clicked, and understood without reading raw orbital records.
+- **Satellites, debris and rocket bodies:** KeepTrack supplies the orbital elements. The API propagates them with SGP4 at one UTC instant per request and rotates the result to place it relative to Earth. That is a calculated position, not a live tracking fix. Check the TLE epoch separately from the calculation time.
+- **Asteroids:** NASA NeoWs supplies Earth-approach events. The globe uses stable, illustrative placements and compresses the miss distance for display. Click a point for the actual date, miss distance and speed from NASA, not the point's coordinates.
+- **Investigation reports:** These explain the selected record. They fall back to a deterministic report without Groq. They are not collision predictions or manoeuvre advice.
 
-The project combines real satellite and debris data from KeepTrack, near-Earth approach data from NASA, current-position calculation using SGP4, and a small investigation workflow that explains the selected object without pretending to be an operational collision-avoidance system.
+## Decisions that changed the app
 
-## What you can do
+| Problem | What changed |
+| --- | --- |
+| Searching for an object outside the first 2,000 points returned nothing. | Search the full KeepTrack catalogue before taking the display sample. |
+| A mesh for every object made a large catalogue expensive to pick. | Draw each category as a batch of Three.js points. Keep its object order aligned with buffer indices so clicks still resolve after filtering. |
+| Fetching an individual record for every dot did not scale. | Cache the catalogue in the API process with a lock around refresh. Return the last copy as degraded when a refresh fails. |
+| One incomplete NASA event could hide every satellite. | Parse each event separately, match it to the Earth approach on its feed date, and keep valid events and the orbital catalogue if other entries fail. Both asteroid routes use the same parser. |
 
-- Browse up to 2,000 propagated orbital objects at once.
-- Filter active satellites, debris, and rocket bodies; search the full catalogue by name or NORAD ID before applying the display limit.
-- Click an object to inspect its name, catalogue ID, altitude, velocity, source, and orbital details.
-- View NASA near-Earth asteroid approach events.
-- Request a structured investigation report for the selected object.
-- Continue using the core application when an external AI provider is unavailable through deterministic fallback reports.
+The default orbital sample is 2,000 points. This is a display choice, not a claim about the full catalogue or a guarantee about frame rate.
 
-## Verified scale
+## Run it locally
 
-The following numbers were measured from the deployed backend rather than estimated:
+Start the API (Python 3.11) in one terminal:
 
-- **36,053** KeepTrack catalogue records ingested.
-- **33,521** usable orbital records after validation and classification.
-- **2,000** real orbital objects propagated and returned in a single request.
-- Verified 2,000-object sample: **802 satellites, 800 debris objects, and 398 rocket bodies**.
-- **38** NASA near-Earth approach events in the verified response.
-- **0 synthetic orbital objects** in the active data path.
-- Approximately **1,019 propagated objects/second** in the measured backend run.
-- **0.01 ms** warm catalogue-cache lookup.
-- **22 passing backend tests** after the catalogue and rendering-scale work.
-
-These figures can vary as upstream catalogues and NASA feeds change.
-
-## How the data should be interpreted
-
-Planetes deliberately separates source data from visual approximation:
-
-- Satellite, debris, and rocket-body records come from the KeepTrack catalogue.
-- Their displayed current positions are derived from valid TLE pairs using SGP4.
-- NASA object names, sizes, hazard flags, velocities, miss distances, and approach dates come from NeoWs.
-- NASA asteroid placement in the 3D scene is representative, not a precise ephemeris; the detail panel displays actual miss distance and approach speed rather than illustrative coordinates.
-- Investigation results are explanatory portfolio outputs, not operational collision probabilities or manoeuvre advice.
-
-## Architecture
-
-```text
-Vercel
-└── React + TypeScript + Three.js
-    ├── interactive Earth and atmosphere
-    ├── batched point rendering
-    ├── point-index raycast selection
-    ├── filters and object details
-    └── selected-object investigation UI
-
-Render
-└── FastAPI
-    ├── KeepTrack catalogue ingestion
-    ├── 24-hour in-memory catalogue cache
-    ├── TLE validation and object classification
-    ├── SGP4 current-position propagation
-    ├── NASA NeoWs approach ingestion
-    ├── conditional investigation workflow
-    ├── Groq structured reports with deterministic fallback
-    └── health and metrics endpoints
-```
-
-## Engineering history: what broke and what changed
-
-This project did not arrive in its current form in one clean pass. The useful part of the process was learning which technically attractive ideas made the product worse.
-
-### 1. The first ambitious globe rewrite was a downgrade
-
-An early revision replaced the stable textured Earth with procedural rendering and more custom shader work. It was harder to maintain, visually deplorable, and introduced repeated build problems.
-
-**Decision:** restore the working textured globe and treat visual stability as a product requirement rather than a temporary compromise.
-
-### 2. One pickable mesh per object did not scale
-
-The first selection system created an additional sphere for every object. That was acceptable for a tiny prototype but wasteful near thousands of objects.
-
-**Decision:** render category batches as `THREE.Points` and use `intersection.index` to map a raycast hit back to the correct object. Filtering now rebuilds the visible point buffers and their index mappings together.
-
-### 3. The original data path stopped at a few dozen objects
-
-The first backend fetched individual satellite IDs. That produced a visually convincing prototype but could not support a meaningful scale claim.
-
-**Decision:** integrate KeepTrack's brief catalogue endpoint, validate 36,053 TLE records, classify the usable records, and cache the catalogue for 24 hours.
-
-### 4. Eager embedding-model startup nearly made deployment impractical
-
-The original investigation path loaded SentenceTransformers, Transformers, and PyTorch at application import time. The measured import peak was roughly 936 MiB and could contact Hugging Face during startup.
-
-**Decision:** remove that model from the active runtime. Import memory dropped to roughly 78.5 MiB, and the running API stayed near 93 MiB after live requests.
-
-### 5. Synthetic data made the screen fuller but the project weaker
-
-Random debris and fallback positions made early versions look busier, but they blurred the difference between real records and invented coordinates.
-
-**Decision:** disable synthetic debris, reject unusable orbital candidates, remove random satellite-position fallback, and label NASA placement as non-ephemeris.
-
-### 6. Local success did not guarantee a clean deployment
-
-Groq worked locally after a manual package installation but Render failed because the dependency was not declared. The first Vercel deployment also exposed monorepo-root and environment-variable mistakes.
-
-**Decision:** validate from fresh requirements, keep deployment commands repository-root aware, expose a real health endpoint, and document the required Render/Vercel variables.
-
-## Run locally
-
-### Backend
-
-```bash
+```sh
 cd backend
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
 uvicorn main:app --reload --port 8000
 ```
 
-Create `backend/.env` or export these variables:
+Add `KEEPTRACK_API_KEY` and `NASA_API_KEY` to `backend/.env` for live data. `GROQ_API_KEY` is optional. Without live keys the app can start, but the feeds are marked degraded rather than replaced with fake objects. The backend tests use local fixtures.
 
-```text
-KEEPTRACK_API_KEY=...
-NASA_API_KEY=...
-GROQ_API_KEY=...        # optional; deterministic fallback works without it
-ALLOWED_ORIGINS=http://localhost:3000
-```
+Start the UI (Node 22) in another terminal:
 
-Useful endpoints:
-
-```text
-GET  /api/health
-GET  /api/objects?limit=2000
-GET  /api/metrics
-POST /api/investigate
-```
-
-### Frontend
-
-```bash
+```sh
 cd frontend
-npm install
-VITE_API_URL=http://localhost:8000/api npm run dev
+npm ci
+npm run dev
 ```
 
-Then open the Vite URL shown in the terminal.
+Vite proxies `/api` to port 8000 locally. Open the URL it prints. The public API may take a moment to cold-start.
 
-## Tests
+## Verify a change
 
-```bash
-cd backend
-pip install -r requirements-dev.txt
-python -m pytest tests -v
-```
+```sh
+# From backend/, with the virtual environment active:
+python -m pytest -q
 
-Frontend checks:
-
-```bash
-cd frontend
-npx tsc --noEmit
+# From frontend/:
 npm run build
 ```
 
-## Deployment
-
-### Render backend
-
-- Build command: `pip install -r backend/requirements.txt`
-- Start command: `cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT`
-- Health check: `/api/health`
-- Required variables: `KEEPTRACK_API_KEY`, `NASA_API_KEY`, `ALLOWED_ORIGINS`
-- Optional variable: `GROQ_API_KEY`
-
-### Vercel frontend
-
-- Repository-root deployment using the committed `vercel.json`
-- Required production variable:
+Useful API checks:
 
 ```text
-VITE_API_URL=https://planetes-backend.onrender.com/api
+GET  /api/objects?search=00005
+GET  /api/asteroids
+GET  /api/health
+POST /api/investigate
 ```
 
-The Vercel production origin must also be present in Render's `ALLOWED_ORIGINS`.
+The object response includes `degraded_sources` and a `nasa_rejected` count for malformed NASA entries. An empty but valid NASA feed is not treated as an outage.
 
-## Known limitations
+## Deploy
 
-- Planetes is not an operational conjunction-assessment or collision-avoidance system.
-- NASA asteroid positions in the scene are representative rather than exact heliocentric/geocentric ephemerides.
-- The catalogue is cached in process memory; multiple backend instances would need a shared cache.
-- The public backend may cold-start on the hosting free tier.
-- Browser performance depends on device and GPU; the verified production target is 2,000 rendered orbital objects.
+Render builds with `pip install -r backend/requirements.txt` and starts with `cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT`. Configure the feed keys and set its health check to `/api/health`.
 
-## Stack
-
-**Frontend:** React, TypeScript, Three.js, Vite, Zustand  
-**Backend:** FastAPI, Python, HTTPX, SGP4  
-**Data:** KeepTrack API, NASA NeoWs  
-**AI:** LangGraph state routing, Groq structured output, deterministic fallback  
-**Delivery:** Render, Vercel, PyTest
-
----
-
-Built as a portfolio project, but treated as a real engineering exercise: preserve what works, measure before claiming scale, and remove anything that makes the result look more impressive than the underlying data.
+Vercel uses the repository-root `vercel.json`. Set `VITE_API_URL` to the backend URL including `/api`, and put the frontend origin in the backend's `ALLOWED_ORIGINS`. Each backend process keeps its own catalogue cache; scaling out does not share it.
